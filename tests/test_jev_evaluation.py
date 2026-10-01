@@ -5,7 +5,9 @@ import httpx
 import pytest
 
 from rageval.engine import evaluate_sample
+from rageval.metrics import build_sample_results
 from rageval.models import ChoiceAnswer, EvaluationSample, NoulAnswer, ScoreAnswer
+from rageval.providers.base import normalize_decision_response
 from rageval.providers.openrouter_jev import (
     AuthenticationError,
     InvalidModelError,
@@ -50,6 +52,49 @@ def response_body(answers, model="typesafe/jev-1.13-20260917", provider="TypeSaf
         "answers": answers,
         "usage": {"input_tokens": 120, "output_tokens": 36, "cost": 0.0002},
     }
+
+
+def test_normalizer_preserves_explanation_evidence_and_usage_aliases():
+    normalized = normalize_decision_response(
+        {
+            "answers": {
+                "faithfulness": {
+                    "type": "choice",
+                    "choice": "fully_supported",
+                    "explanation": "The answer claims are supported.",
+                    "evidence": [{"claim": "Refunds within 30 days", "support": "30 days"}],
+                }
+            },
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 14,
+                "cost_usd": 0.0003,
+            },
+        },
+        provider="liquid",
+        default_model="d1:free",
+    )
+    metric = build_sample_results(sample(), ["faithfulness"], normalized).results[0]
+
+    assert normalized.usage.input_tokens == 120
+    assert normalized.usage.output_tokens == 14
+    assert normalized.usage.cost == 0.0003
+    assert metric.reason == "The answer claims are supported."
+    assert metric.decision_model_evidence == [
+        {"claim": "Refunds within 30 days", "support": "30 days"}
+    ]
+
+
+def test_normalizer_preserves_explicit_zero_and_missing_usage_as_none():
+    answer = {"answers": {"faithfulness": {"type": "choice", "choice": "fully_supported"}}}
+    explicit_zero = normalize_decision_response(
+        {**answer, "usage": {"input_tokens": 25, "output_tokens": 0}}, "liquid", "d1:free"
+    )
+    absent = normalize_decision_response(answer, "liquid", "d1:free")
+
+    assert explicit_zero.usage.output_tokens == 0
+    assert absent.usage.input_tokens is None
+    assert absent.usage.output_tokens is None
 
 
 def test_openrouter_parses_choice_score_and_noul_response_types():
@@ -112,7 +157,9 @@ def test_engine_sends_all_available_metrics_in_one_request_and_maps_results():
         assert str(request.url) == "https://openrouter.ai/api/alpha/decisions"
         assert request.headers["Authorization"] == "Bearer test-secret"
         assert body["model"] == "typesafe/jev-1.13"
-        assert set(body["questions"]) == set(requested)
+        assert set(body["questions"]) == set(requested) | {
+            f"{metric}__reason" for metric in requested
+        } | {f"{metric}__evidence" for metric in requested}
         assert body["state"] == {
             "question": sample_data.question,
             "answer": sample_data.answer,

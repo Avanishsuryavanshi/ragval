@@ -167,6 +167,8 @@ output:
 
 Dataset and output paths are resolved relative to the YAML file. Supported decision provider values are `liquid` and `openrouter`; the judge provider is `groq`. Configuration rejects unknown fields, unsupported providers/metrics, duplicate metrics, invalid thresholds, and invalid concurrency/retry values.
 
+Optional token pricing can be configured per exact provider/model pair. Add entries under `pricing.models` with `provider`, `model`, `input_usd_per_million_tokens`, and `output_usd_per_million_tokens`. Use rates verified from the provider's current pricing documentation; the project ships with no assumed rates. A cost is calculated only when both token counts and a matching price entry are available and the provider did not return its own cost.
+
 ## CLI
 
 The implemented commands are:
@@ -204,7 +206,7 @@ Inside an existing event loop, use `await evaluate(...)` directly. This entry po
 Each run writes a unique directory under `output.directory`:
 
 - `results.csv`: one row per sample and requested/evaluable metric, including errors; stores the accepted result and prior decision-model fields when escalated.
-- `failures.csv`: successful metric outcomes below score 1.0. These are quality outcomes, not framework execution errors.
+- `failures.csv`: successful metrics whose decision is the rubric's explicitly worst category (for example, `unsupported`, `incorrect`, or `poorly_ranked`). Partial and near-perfect results remain in `results.csv` and Markdown but are not labeled failures.
 - `summary.json`: averages, evaluated/skipped/error counts, evaluator/provider/model counts, escalation attempts, usage, and cost when known.
 - `report.md`: readable metric table, evaluation path, non-perfect quality outcomes, errors, skips, and config summary.
 
@@ -252,7 +254,7 @@ examples/                 Example dataset/config
 
 Evaluation orchestration and report writing run locally. The sample fields required by a metric are sent to its selected external model provider, and are handled according to that provider's API terms and data policies. The tool is not fully offline and does not run model inference locally. Metadata is not sent as part of the sample state. API keys, authorization headers, and raw response bodies are not written to reports.
 
-Provider calls can incur costs and depend on provider account access/model availability. Reported cost is only an estimate when returned provider usage includes cost; otherwise it is unavailable. Contextual precision is a reference-guided model judgment over ordered contexts, not exact deterministic average precision because the dataset has no per-context relevance labels. No retrieval implementation, training, cache, provider batch jobs, database, dashboard, server, or telemetry is included.
+Provider calls can incur costs and depend on provider account access/model availability. Reported cost uses provider-returned cost when present or explicit configured token rates; otherwise it is unavailable. Token counts omitted by a provider remain unavailable, while an explicit zero remains zero. Contextual precision is a reference-guided model judgment over ordered contexts, not exact deterministic average precision because the dataset has no per-context relevance labels. No retrieval implementation, training, cache, provider batch jobs, database, dashboard, server, or telemetry is included.
 
 ## Development and Contributions
 

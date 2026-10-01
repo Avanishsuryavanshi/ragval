@@ -198,9 +198,13 @@ class GroqJudgeProvider:
                         **structured,
                         "provider": "groq",
                         "model": body.get("model", self.model),
-                        "input_tokens": (body.get("usage") or {}).get("prompt_tokens"),
-                        "output_tokens": (body.get("usage") or {}).get("completion_tokens"),
-                        "cost_usd": (body.get("usage") or {}).get("cost"),
+                        "input_tokens": _usage_value(
+                            body.get("usage") or {}, "prompt_tokens", "input_tokens"
+                        ),
+                        "output_tokens": _usage_value(
+                            body.get("usage") or {}, "completion_tokens", "output_tokens"
+                        ),
+                        "cost_usd": _usage_value(body.get("usage") or {}, "cost", "cost_usd"),
                     }
                 )
                 if parsed.decision not in JUDGE_DECISIONS[metric]:
@@ -279,3 +283,11 @@ def _response_error_code(response: httpx.Response) -> str | None:
         return code if isinstance(code, str) else None
     except (ValueError, TypeError):
         return None
+
+
+def _usage_value(usage: dict[str, object], *keys: str) -> object:
+    for key in keys:
+        value = usage.get(key)
+        if value is not None:
+            return value
+    return None

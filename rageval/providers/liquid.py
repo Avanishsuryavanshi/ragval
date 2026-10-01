@@ -125,7 +125,9 @@ class LiquidDecisionProvider:
                 raise DecisionProviderError(f"Liquid request failed (HTTP {response.status_code})")
 
             try:
-                return normalize_decision_response(response.json(), "liquid", self.model)
+                payload = response.json()
+                print("Liquid raw response:", payload)
+                return normalize_decision_response(payload, "liquid", self.model)
             except (TypeError, ValueError, MalformedDecisionResponseError) as exc:
                 raise LiquidMalformedResponseError(
                     "Liquid returned a response that does not match the decisions contract"

@@ -32,7 +32,8 @@ async def evaluate_sample(
             skipped=[{"metric": item.metric, "reason": item.reason} for item in skips],
         )
 
-    active_metrics = list(questions)
+    skipped_metrics = {item.metric for item in skips}
+    active_metrics = [metric for metric in metrics if metric not in skipped_metrics]
     try:
         response = await provider.evaluate(state=state, questions=questions)
     except MalformedDecisionResponseError:
@@ -167,6 +168,8 @@ async def _escalate_or_error(
             decision_model_probabilities=prior.probabilities if prior else None,
             decision_model_answer_type=prior.answer_type if prior else None,
             decision_model_answer=prior.raw_answer if prior else None,
+            decision_model_reason=prior.reason if prior else None,
+            decision_model_evidence=prior.decision_model_evidence if prior else None,
         )
     try:
         judged = await judge_provider.evaluate(metric, sample)
@@ -195,6 +198,8 @@ async def _escalate_or_error(
             decision_model_probabilities=prior.probabilities if prior else None,
             decision_model_answer_type=prior.answer_type if prior else None,
             decision_model_answer=prior.raw_answer if prior else None,
+            decision_model_reason=prior.reason if prior else None,
+            decision_model_evidence=prior.decision_model_evidence if prior else None,
         )
     return _merge_judge_result(sample.id, metric, judged, prior, reason, decision_provider)
 
@@ -218,6 +223,7 @@ def _merge_judge_result(
         escalated=True,
         failure_type=judged.failure_type,
         reason=judged.reason if reason is None else f"{judged.reason} (escalated: {reason})",
+        reason_source="groq",
         evidence=judged.evidence,
         input_tokens=judged.input_tokens,
         output_tokens=judged.output_tokens,
@@ -233,6 +239,8 @@ def _merge_judge_result(
         decision_model_probabilities=prior.probabilities if prior else None,
         decision_model_answer_type=prior.answer_type if prior else None,
         decision_model_answer=prior.raw_answer if prior else None,
+        decision_model_reason=prior.reason if prior else None,
+        decision_model_evidence=prior.decision_model_evidence if prior else None,
     )
 
 

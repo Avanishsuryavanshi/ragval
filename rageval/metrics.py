@@ -94,6 +94,8 @@ SCORE_DECISIONS: dict[MetricName, tuple[str, str, str]] = {
     "context_relevance": ("irrelevant", "partially_relevant", "strongly_relevant"),
     "context_recall": ("missing", "partial", "complete"),
 }
+REASON_SUFFIX = "__reason"
+EVIDENCE_SUFFIX = "__evidence"
 
 
 @dataclass(frozen=True)
@@ -158,10 +160,14 @@ def build_decision_request(
         for field in ("question", "answer", "contexts", "reference_answer", "reference_contexts")
         if field in required_fields
     }
-    questions = {
+    questions: dict[str, dict[str, object]] = {
         metric: METRIC_QUESTIONS[metric]  # type: ignore[index]
         for metric in active_metrics
     }
+    for metric in active_metrics:
+        metric_name = cast(MetricName, metric)
+        questions[f"{metric}{REASON_SUFFIX}"] = _reason_question(metric_name)
+        questions[f"{metric}{EVIDENCE_SUFFIX}"] = _evidence_question(sample, metric_name)
     return state, questions, skips
 
 
@@ -174,17 +180,20 @@ def build_sample_results(
     response: DecisionResponse,
 ) -> SampleEvaluation:
     """Convert a validated provider response into normalized per-metric results."""
-    state, questions, skips = build_decision_request(sample, metrics)
+    metric_list = list(metrics)
+    state, questions, skips = build_decision_request(sample, metric_list)
     del state
     results: list[MetricResult] = []
-    for metric in questions:
+    for metric in metric_list:
+        if metric in {item.metric for item in skips}:
+            continue
         if metric in response.answer_errors:
             results.append(_metric_error(sample.id, metric, response, response.answer_errors[metric]))
         elif metric not in response.answers:
             results.append(_metric_error(sample.id, metric, response, "provider omitted this metric answer"))
         else:
             try:
-                results.append(_metric_result(sample.id, metric, response.answers[metric], response))
+                results.append(_metric_result(sample, metric, response.answers[metric], response))
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 results.append(
                     _metric_error(
@@ -202,7 +211,7 @@ def build_sample_results(
 
 
 def _metric_result(
-    sample_id: str,
+    sample: EvaluationSample,
     metric: str,
     answer: DecisionAnswer,
     response: DecisionResponse,
@@ -232,8 +241,12 @@ def _metric_result(
     else:
         raise ValueError(f"Unsupported Jev answer type for {metric}")
 
+    returned_reason = answer.explanation or answer.rationale or answer.reason
+    selected_reason = _liquid_reason(
+        metric_name, response.answers.get(f"{metric}{REASON_SUFFIX}")
+    )
     return MetricResult(
-        id=sample_id,
+        id=sample.id,
         metric=metric_name,
         decision=decision,
         score=score,
@@ -246,7 +259,70 @@ def _metric_result(
         jev_answer=answer,
         jev_probabilities=probabilities,
         jev_confidence=confidence,
+        reason=returned_reason or selected_reason,
+        reason_source="liquid" if returned_reason or selected_reason else None,
+        decision_model_reason=returned_reason or selected_reason,
+        decision_model_evidence=answer.evidence or _liquid_evidence(
+            sample, metric_name, response.answers.get(f"{metric}{EVIDENCE_SUFFIX}")
+        ),
     )
+
+
+def _reason_choices(metric: MetricName) -> dict[str, str]:
+    criteria = METRIC_QUESTIONS[metric]["criteria"]
+    if isinstance(criteria, dict):
+        return criteria
+    return dict(zip(SCORE_DECISIONS[metric], criteria, strict=True))
+
+
+def _reason_question(metric: MetricName) -> dict[str, object]:
+    return {
+        "type": "choice",
+        "instructions": (
+            "Select the rubric category that best explains the metric judgment. "
+            "This is a structured reason category, not a free-form explanation."
+        ),
+        "criteria": _reason_choices(metric),
+    }
+
+
+def _evidence_candidates(sample: EvaluationSample, metric: MetricName) -> dict[str, str]:
+    if metric in ("context_relevance", "context_recall", "contextual_precision", "faithfulness"):
+        return {f"context_{index + 1}": value for index, value in enumerate(sample.contexts)}
+    if metric == "answer_relevance":
+        return {"answer": sample.answer}
+    return {"reference_answer": sample.reference_answer or ""}
+
+
+def _evidence_question(sample: EvaluationSample, metric: MetricName) -> dict[str, object]:
+    candidates = _evidence_candidates(sample, metric)
+    return {
+        "type": "choice",
+        "instructions": (
+            "Select the single provided input item most relevant to the metric judgment. "
+            "Select no_evidence when no candidate supports the judgment."
+        ),
+        "criteria": {"no_evidence": "No provided input item supports the judgment.", **candidates},
+    }
+
+
+def _liquid_reason(metric: MetricName, answer: DecisionAnswer | None) -> str | None:
+    if not isinstance(answer, ChoiceAnswer) or answer.choice not in _reason_choices(metric):
+        return None
+    return f"Liquid reason category '{answer.choice}': {_reason_choices(metric)[answer.choice]}"
+
+
+def _liquid_evidence(
+    sample: EvaluationSample, metric: MetricName, answer: DecisionAnswer | None
+) -> object | None:
+    if not isinstance(answer, ChoiceAnswer):
+        return None
+    candidates = _evidence_candidates(sample, metric)
+    if answer.choice == "no_evidence":
+        return {"choice": "no_evidence", "content": None}
+    if answer.choice not in candidates:
+        return None
+    return {"choice": answer.choice, "content": candidates[answer.choice]}
 
 
 def _metric_error(

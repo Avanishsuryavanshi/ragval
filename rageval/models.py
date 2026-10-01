@@ -123,6 +123,64 @@ class OutputConfig(BaseModel):
         return self
 
 
+class ModelPricing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["liquid", "openrouter", "groq"]
+    model: StrictStr = Field(min_length=1)
+    input_usd_per_million_tokens: float = Field(ge=0.0)
+    output_usd_per_million_tokens: float = Field(ge=0.0)
+
+    @field_validator("input_usd_per_million_tokens", "output_usd_per_million_tokens")
+    @classmethod
+    def rates_are_finite(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("token pricing rates must be finite")
+        return value
+
+
+class PricingConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    models: list[ModelPricing] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def model_prices_are_unique(self) -> "PricingConfig":
+        keys = [(item.provider, item.model) for item in self.models]
+        if len(keys) != len(set(keys)):
+            raise ValueError("pricing.models must not repeat a provider/model pair")
+        return self
+
+
+class ModelPricing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["liquid", "openrouter", "groq"]
+    model: StrictStr = Field(min_length=1)
+    input_usd_per_million_tokens: float = Field(ge=0.0)
+    output_usd_per_million_tokens: float = Field(ge=0.0)
+
+    @field_validator("input_usd_per_million_tokens", "output_usd_per_million_tokens")
+    @classmethod
+    def rates_are_finite(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("token pricing rates must be finite")
+        return value
+
+
+class PricingConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    models: list[ModelPricing] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def model_prices_are_unique(self) -> "PricingConfig":
+        keys = [(item.provider, item.model) for item in self.models]
+        if len(keys) != len(set(keys)):
+            raise ValueError("pricing.models must not repeat a provider/model pair")
+        return self
+
+
 class RagevalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -132,6 +190,8 @@ class RagevalConfig(BaseModel):
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
+    pricing: PricingConfig = Field(default_factory=PricingConfig)
+    pricing: PricingConfig = Field(default_factory=PricingConfig)
 
     @model_validator(mode="after")
     def metrics_are_unique(self) -> "RagevalConfig":
@@ -162,6 +222,10 @@ class ChoiceAnswer(BaseModel):
     choice: StrictStr
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     probabilities: dict[StrictStr, float] | None = None
+    reason: StrictStr | None = None
+    explanation: StrictStr | None = None
+    rationale: StrictStr | None = None
+    evidence: object | None = None
 
     @field_validator("probabilities")
     @classmethod
@@ -179,6 +243,10 @@ class NoulAnswer(BaseModel):
 
     type: Literal["noul"]
     noul: float = Field(ge=0.0, le=1.0)
+    reason: StrictStr | None = None
+    explanation: StrictStr | None = None
+    rationale: StrictStr | None = None
+    evidence: object | None = None
 
 
 class ScoreAnswer(BaseModel):
@@ -189,6 +257,10 @@ class ScoreAnswer(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     legend: dict[StrictStr, object] | None = None
     probabilities: dict[StrictStr, float] | None = None
+    reason: StrictStr | None = None
+    explanation: StrictStr | None = None
+    rationale: StrictStr | None = None
+    evidence: object | None = None
 
     @field_validator("probabilities")
     @classmethod
@@ -277,6 +349,8 @@ class MetricResult(BaseModel):
     decision_model_probabilities: dict[str, float] | None = None
     decision_model_answer_type: Literal["choice", "score", "noul"] | None = None
     decision_model_answer: DecisionAnswer | None = None
+    decision_model_reason: StrictStr | None = None
+    decision_model_evidence: object | None = None
     provider: StrictStr
     model: StrictStr
     status: Literal["success", "error"] = "success"
@@ -288,6 +362,7 @@ class MetricResult(BaseModel):
     escalated: bool = False
     failure_type: FailureType | None = None
     reason: StrictStr | None = None
+    reason_source: Literal["liquid", "groq"] | None = None
     error: StrictStr | None = None
     error_stage: ErrorStage | None = None
     evidence: list[Evidence] = Field(default_factory=list)

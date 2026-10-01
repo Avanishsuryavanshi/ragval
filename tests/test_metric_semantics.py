@@ -82,6 +82,10 @@ def test_all_six_metrics_normalize_decision_score_confidence_and_raw_output():
     assert results["answer_relevance"].score == 1.0
     assert results["answer_correctness"].score == 0.5
     assert all(result.provider == "liquid" for result in results.values())
+    faithfulness = results["faithfulness"]
+    assert faithfulness.reason is None
+    assert faithfulness.reason_source is None
+    assert faithfulness.decision_model_evidence is None
 
 
 def test_context_recall_uses_retrieved_and_reference_contexts_in_one_state():
@@ -93,7 +97,9 @@ def test_context_recall_uses_retrieved_and_reference_contexts_in_one_state():
     assert state["reference_contexts"] == record.reference_contexts
     assert "reference_contexts" in METRIC_QUESTIONS["context_recall"]["instructions"]
     assert "cover" in METRIC_QUESTIONS["context_recall"]["instructions"]
-    assert set(questions) == {"context_recall"}
+    assert set(questions) == {
+        "context_recall", "context_recall__reason", "context_recall__evidence"
+    }
     assert METRIC_QUESTIONS["context_recall"] != METRIC_QUESTIONS["context_relevance"]
 
 
@@ -105,7 +111,9 @@ def test_contextual_precision_state_preserves_original_retrieval_order():
 
     assert state["contexts"] == ordered_contexts
     assert state["reference_contexts"] == record.reference_contexts
-    assert set(questions) == {"contextual_precision"}
+    assert set(questions) == {
+        "contextual_precision", "contextual_precision__reason", "contextual_precision__evidence"
+    }
     assert skips == []
     instructions = METRIC_QUESTIONS["contextual_precision"]["instructions"]
     assert "original retrieval order" in instructions
@@ -165,6 +173,30 @@ def test_invalid_probabilities_are_rejected_in_typed_answers():
                 }
             }
         )
+
+
+def test_liquid_supplemental_choice_answers_supply_reason_and_evidence():
+    record = sample()
+    evaluation = build_sample_results(
+        record,
+        ["faithfulness"],
+        response(
+            {
+                "faithfulness": {"type": "choice", "choice": "fully_supported"},
+                "faithfulness__reason": {
+                    "type": "choice", "choice": "fully_supported"
+                },
+                "faithfulness__evidence": {"type": "choice", "choice": "context_1"},
+            }
+        ),
+    )
+    result = evaluation.results[0]
+
+    assert result.reason_source == "liquid"
+    assert result.reason.startswith("Liquid reason category 'fully_supported'")
+    assert result.decision_model_evidence == {
+        "choice": "context_1", "content": record.contexts[0]
+    }
 
 
 def test_malformed_metric_answer_does_not_discard_a_valid_sibling_result():

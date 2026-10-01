@@ -48,10 +48,13 @@ def normalize_decision_response(
     if raw_usage is None:
         usage = DecisionUsage()
     elif isinstance(raw_usage, dict):
-        normalized_usage = dict(raw_usage)
-        normalized_usage.setdefault("input_tokens", None)
-        normalized_usage.setdefault("output_tokens", None)
-        normalized_usage.setdefault("cost", None)
+        normalized_usage = {
+            "input_tokens": _usage_value(raw_usage, "input_tokens", "prompt_tokens", "inputTokens"),
+            "output_tokens": _usage_value(
+                raw_usage, "output_tokens", "completion_tokens", "outputTokens"
+            ),
+            "cost": _usage_value(raw_usage, "cost", "cost_usd"),
+        }
         try:
             usage = DecisionUsage.model_validate(normalized_usage)
         except ValidationError as exc:
@@ -73,6 +76,14 @@ def normalize_decision_response(
         provider=provider,
         usage=usage,
     )
+
+
+def _usage_value(usage: dict[str, object], *keys: str) -> object:
+    for key in keys:
+        value = usage.get(key)
+        if value is not None:
+            return value
+    return None
 
 
 class DecisionProvider(Protocol):

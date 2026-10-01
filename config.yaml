@@ -1,31 +1,30 @@
+
 dataset:
-  path: ./examples/evaluation.jsonl
+  path: examples\evaluation.jsonl
 
 metrics:
   - context_relevance
   - context_recall
-  - contextual_precision
   - faithfulness
   - answer_relevance
   - answer_correctness
+  - contextual_precision
 
 models:
   decision:
     provider: liquid
     model: d1:free
-
   judge:
     provider: groq
     model: openai/gpt-oss-120b
 
 evaluation:
   strategy: adaptive
-
   escalation:
     confidence_threshold: 0.85
 
 execution:
-  concurrency: 2
+  concurrency: 8
   max_retries: 2
 
 output:
@@ -34,3 +33,14 @@ output:
     - csv
     - json
     - markdown
+
+pricing:
+  models:
+    - provider: liquid
+      model: d1:free
+      input_usd_per_million_tokens: 0.0
+      output_usd_per_million_tokens: 0.0
+    - provider: groq
+      model: openai/gpt-oss-120b
+      input_usd_per_million_tokens: 0.15
+      output_usd_per_million_tokens: 0.60
