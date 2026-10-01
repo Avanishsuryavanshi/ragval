@@ -1,0 +1,34 @@
+dataset:
+  path: ./evaluation.jsonl
+
+metrics:
+  - context_relevance
+  - context_recall
+  - contextual_precision
+  - faithfulness
+  - answer_relevance
+  - answer_correctness
+
+models:
+  decision:
+    provider: liquid
+    model: d1:free
+  judge:
+    provider: groq
+    model: openai/gpt-oss-120b
+
+evaluation:
+  strategy: adaptive
+  escalation:
+    confidence_threshold: 0.85
+
+execution:
+  concurrency: 2
+  max_retries: 2
+
+output:
+  directory: ./reports
+  formats:
+    - csv
+    - json
+    - markdown
