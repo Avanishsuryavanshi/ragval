@@ -98,7 +98,8 @@ def test_context_recall_uses_retrieved_and_reference_contexts_in_one_state():
     assert "reference_contexts" in METRIC_QUESTIONS["context_recall"]["instructions"]
     assert "cover" in METRIC_QUESTIONS["context_recall"]["instructions"]
     assert set(questions) == {
-        "context_recall", "context_recall__reason", "context_recall__evidence"
+        "context_recall", "context_recall__reason", "context_recall__evidence",
+        "context_recall__failure_type",
     }
     assert METRIC_QUESTIONS["context_recall"] != METRIC_QUESTIONS["context_relevance"]
 
@@ -112,7 +113,8 @@ def test_contextual_precision_state_preserves_original_retrieval_order():
     assert state["contexts"] == ordered_contexts
     assert state["reference_contexts"] == record.reference_contexts
     assert set(questions) == {
-        "contextual_precision", "contextual_precision__reason", "contextual_precision__evidence"
+        "contextual_precision", "contextual_precision__reason", "contextual_precision__evidence",
+        "contextual_precision__failure_type",
     }
     assert skips == []
     instructions = METRIC_QUESTIONS["contextual_precision"]["instructions"]
@@ -187,6 +189,9 @@ def test_liquid_supplemental_choice_answers_supply_reason_and_evidence():
                     "type": "choice", "choice": "fully_supported"
                 },
                 "faithfulness__evidence": {"type": "choice", "choice": "context_1"},
+                "faithfulness__failure_type": {
+                    "type": "choice", "choice": "unsupported_claim"
+                },
             }
         ),
     )
@@ -197,6 +202,7 @@ def test_liquid_supplemental_choice_answers_supply_reason_and_evidence():
     assert result.decision_model_evidence == {
         "choice": "context_1", "content": record.contexts[0]
     }
+    assert result.failure_type == "unsupported_claim"
 
 
 def test_malformed_metric_answer_does_not_discard_a_valid_sibling_result():

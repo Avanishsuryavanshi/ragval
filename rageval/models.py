@@ -66,7 +66,7 @@ class ModelsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: ModelConfig = Field(default_factory=lambda: ModelConfig(
-        provider="liquid", model="d1:free"
+        provider="liquid", model="d1.2"
     ))
     judge: ModelConfig = Field(default_factory=lambda: ModelConfig(
         provider="groq", model="openai/gpt-oss-120b"

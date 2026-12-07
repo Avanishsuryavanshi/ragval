@@ -10,7 +10,7 @@ Rageval evaluates data you provide. It does not retrieve documents, generate ans
 Dataset
   -> strict validation
   -> metric-specific state and rubric
-  -> Liquid d1:free (default) or OpenRouter TypeSafe Jev
+  -> Liquid d1.2 (default) or OpenRouter TypeSafe Jev
   -> normalize decision, score, probabilities, and confidence
   -> confidence routing
        confident -> accept decision-provider result
@@ -49,7 +49,7 @@ Liquid is the default:
 models:
   decision:
     provider: liquid
-    model: d1:free
+    model: d1.2
 ```
 
 OpenRouter with TypeSafe Jev remains supported. Switch by changing the decision section:
@@ -61,13 +61,17 @@ models:
     model: typesafe/jev-1.13
 ```
 
-Both adapters implement the same `DecisionProvider.evaluate(state, questions) -> DecisionResponse` interface. They return shared typed Choice, Score, and Noul answer models; metric normalization and the engine are provider-agnostic. Liquid's `d1:free` identifier is a model name; Rageval does not guarantee its price or availability will remain unchanged.
+Both adapters implement the same `DecisionProvider.evaluate(state, questions) -> DecisionResponse` interface. They return shared typed Choice, Score, and Noul answer models; metric normalization and the engine are provider-agnostic. Liquid's `d1.2` identifier is a model name; check Liquid's current documentation for availability and pricing.
+
+For each metric, Liquid receives one grouped request containing the main metric decision plus structured `reason`, `evidence`, and `failure_type` choices. The reason and evidence fields are mapped from the actual Liquid selections; they are not free-form Liquid explanations. Evidence choices identify an item from that metric's supplied sample fields. Liquid-reported input/output tokens are stored once per sample in the summary and repeated on that sample's metric rows with a shared-per-sample label.
 
 ### Groq judge and confidence threshold
 
 Groq is the strong judge, default model `openai/gpt-oss-120b`. The starting threshold is `0.85`, configurable in YAML. Choice routing inspects the selected-label probability and returned confidence; score routing needs confidence; Noul routing measures distance from 0.5. Missing or invalid signals are uncertain. Confidence is a routing signal, not a calibrated accuracy guarantee; calibrate the threshold on representative labeled data.
 
 Groq is called only for uncertain/malformed metric decisions. It receives fields required by that metric and the same metric rubric. A successful Groq result becomes final, while the original decision-model result remains in the result's `decision_model_*` fields. Errors remain errors and do not fall back to a fabricated score.
+
+Groq errors distinguish provider availability from response validation. `GroqTransientError (http_429)` means Groq rate-limited the request; network timeout/error and other HTTP 5xx failures have separate codes. The adapter honors `Retry-After` and applies the configured retries (`max_retries: 2` allows three total attempts). Rate limits are organization/account-specific and may apply to requests or tokens; repeated 429s after retries need provider-side quota review or a lower request rate ([Groq rate limits](https://console.groq.com/docs/rate-limits)). `GroqMalformedResponseError` means an HTTP-success response failed a named validation step such as `missing_choices`, `provider_refusal`, `invalid_judgment_json`, `schema_validation`, `decision_outside_metric_rubric`, or `score_decision_mismatch`. Such results have no score. These errors do not by themselves mean the model is unsupported: Groq currently lists `openai/gpt-oss-120b` as supporting strict JSON Schema outputs ([Groq Structured Outputs](https://console.groq.com/docs/structured-outputs)). A malformed result can still indicate a response or schema compatibility problem and should be inspected by its diagnostic code.
 
 ### Environment variables
 
@@ -79,7 +83,7 @@ OPENROUTER_API_KEY=
 GROQ_API_KEY=
 ```
 
-The CLI and live integration test load `.env` via `python-dotenv`. Only the selected decision provider's key is needed to create that provider. `GROQ_API_KEY` is needed when an evaluation requires escalation. Do not commit `.env` or place keys in YAML. Reports and error messages do not include authorization headers or raw provider error bodies.
+The CLI and live integration test load `.env` via `python-dotenv`. Only the selected decision provider's key is needed to create that provider. `GROQ_API_KEY` is needed when an evaluation requires escalation. Do not commit `.env` or place keys in YAML. Reports and error messages do not include authorization headers or raw provider error bodies. For request validation, the CLI prints the provider-returned decision payload and usage to stdout before normalization; treat that output as evaluation data.
 
 ## Installation
 
@@ -143,7 +147,7 @@ metrics:
 models:
   decision:
     provider: liquid
-    model: d1:free
+    model: d1.2
   judge:
     provider: groq
     model: openai/gpt-oss-120b
@@ -167,7 +171,7 @@ output:
 
 Dataset and output paths are resolved relative to the YAML file. Supported decision provider values are `liquid` and `openrouter`; the judge provider is `groq`. Configuration rejects unknown fields, unsupported providers/metrics, duplicate metrics, invalid thresholds, and invalid concurrency/retry values.
 
-Optional token pricing can be configured per exact provider/model pair. Add entries under `pricing.models` with `provider`, `model`, `input_usd_per_million_tokens`, and `output_usd_per_million_tokens`. Use rates verified from the provider's current pricing documentation; the project ships with no assumed rates. A cost is calculated only when both token counts and a matching price entry are available and the provider did not return its own cost.
+Reports preserve provider-returned token usage. They do not calculate or display USD estimates from static price tables; consult the provider dashboard for current billing.
 
 ## CLI
 
@@ -205,9 +209,9 @@ Inside an existing event loop, use `await evaluate(...)` directly. This entry po
 
 Each run writes a unique directory under `output.directory`:
 
-- `results.csv`: one row per sample and requested/evaluable metric, including errors; stores the accepted result and prior decision-model fields when escalated.
+- `results.csv`: one row per sample and requested/evaluable metric, including errors and a safe `error` diagnostic; stores the accepted result and prior decision-model fields when escalated.
 - `failures.csv`: successful metrics whose decision is the rubric's explicitly worst category (for example, `unsupported`, `incorrect`, or `poorly_ranked`). Partial and near-perfect results remain in `results.csv` and Markdown but are not labeled failures.
-- `summary.json`: averages, evaluated/skipped/error counts, evaluator/provider/model counts, escalation attempts, usage, and cost when known.
+- `summary.json`: averages, evaluated/skipped/error counts, evaluator/provider/model counts, escalation attempts, and usage.
 - `report.md`: readable metric table, evaluation path, non-perfect quality outcomes, errors, skips, and config summary.
 
 A successful score below 1.0 is a valid evaluated outcome, not an execution error. Provider/evaluation errors have `status=error` and no score. Skips have a reason and no metric result row. Metric averages include only successful numeric scores. Cost and token totals remain unavailable if provider usage is missing or incomplete; no prices are invented. Summary count fields expose requested, evaluated, skipped, error, and accounted counts so inconsistencies can be noticed.
@@ -254,7 +258,7 @@ examples/                 Example dataset/config
 
 Evaluation orchestration and report writing run locally. The sample fields required by a metric are sent to its selected external model provider, and are handled according to that provider's API terms and data policies. The tool is not fully offline and does not run model inference locally. Metadata is not sent as part of the sample state. API keys, authorization headers, and raw response bodies are not written to reports.
 
-Provider calls can incur costs and depend on provider account access/model availability. Reported cost uses provider-returned cost when present or explicit configured token rates; otherwise it is unavailable. Token counts omitted by a provider remain unavailable, while an explicit zero remains zero. Contextual precision is a reference-guided model judgment over ordered contexts, not exact deterministic average precision because the dataset has no per-context relevance labels. No retrieval implementation, training, cache, provider batch jobs, database, dashboard, server, or telemetry is included.
+Provider calls can incur costs and depend on provider account access/model availability. Review current billing in each provider dashboard; the framework does not estimate USD from stale local prices. Token counts omitted by a provider remain unavailable, while an explicit zero remains zero. Contextual precision is a reference-guided model judgment over ordered contexts, not exact deterministic average precision because the dataset has no per-context relevance labels. No retrieval implementation, training, cache, provider batch jobs, database, dashboard, server, or telemetry is included.
 
 ## Development and Contributions
 

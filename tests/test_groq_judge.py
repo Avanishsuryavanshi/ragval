@@ -28,7 +28,7 @@ SAMPLE = EvaluationSample.model_validate(
 def response(content, model="openai/gpt-oss-120b"):
     return {
         "model": model,
-        "choices": [{"message": {"content": json.dumps(content)}}],
+        "choices": [{"message": {"content": json.dumps(content, ensure_ascii=False), "reasoning": "private trace"}}],
         "usage": {"prompt_tokens": 90, "completion_tokens": 40},
     }
 
@@ -37,12 +37,12 @@ def run(coroutine):
     return asyncio.run(coroutine)
 
 
-def test_groq_sends_metric_rubric_and_returns_structured_judgment():
+def test_groq_sends_metric_rubric_and_returns_structured_judgment(capsys):
     requests = []
     answer = {
         "decision": "unsupported",
         "score": 0.0,
-        "reason": "The answer adds a refund period not in evidence.",
+        "reason": "The answer adds a refund period of 30\u202fdays not in evidence.",
         "failure_type": "unsupported_claim",
         "evidence": [{"claim": "Refunds in 60 days", "support": None}],
     }
@@ -80,6 +80,12 @@ def test_groq_sends_metric_rubric_and_returns_structured_judgment():
     assert result.provider == "groq"
     assert result.model == "openai/gpt-oss-120b"
     assert "test-secret" not in result.model_dump_json()
+    raw_log = capsys.readouterr().out
+    assert "Groq raw response:" in raw_log
+    assert "The answer adds a refund period" in raw_log
+    assert "\\u202f" in raw_log
+    assert all(ord(character) < 128 for character in raw_log)
+    assert "private trace" not in raw_log
 
 
 def test_groq_contextual_precision_receives_reference_and_rank_order():
@@ -117,9 +123,10 @@ def test_groq_contextual_precision_receives_reference_and_rank_order():
     assert result.score == 0.5
 
 
-def test_groq_retries_rate_limit_then_succeeds():
+def test_groq_retries_rate_limit_then_succeeds_with_window_backoff(monkeypatch):
     statuses = iter([429, 200])
     delays = []
+    monkeypatch.setattr("rageval.providers.groq_judge.random.uniform", lambda low, high: high)
     good = {
         "decision": "fully_supported",
         "score": 1.0,
@@ -147,7 +154,30 @@ def test_groq_retries_rate_limit_then_succeeds():
         run(client.aclose())
 
     assert result.score == 1.0
-    assert delays == [2.0]
+    assert delays == [12.0]
+
+
+def test_groq_429_backoff_scales_to_sixty_seconds_when_retry_after_is_missing(monkeypatch):
+    delays = []
+    monkeypatch.setattr("rageval.providers.groq_judge.random.uniform", lambda low, high: high)
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(429))
+    )
+    provider = GroqJudgeProvider(
+        api_key="test-secret", client=client, max_retries=4, sleep=sleep
+    )
+    try:
+        with pytest.raises(GroqTransientError) as raised:
+            run(provider.evaluate("faithfulness", SAMPLE))
+    finally:
+        run(client.aclose())
+
+    assert raised.value.diagnostic_code == "http_429"
+    assert delays == [12.0, 24.0, 48.0, 60.0]
 
 
 @pytest.mark.parametrize("status, error", [(401, GroqAuthenticationError), (403, GroqAuthenticationError)])
@@ -174,10 +204,33 @@ def test_groq_malformed_structured_output_fails_explicitly():
     )
     provider = GroqJudgeProvider(api_key="test-secret", client=client)
     try:
-        with pytest.raises(GroqMalformedResponseError):
+        with pytest.raises(GroqMalformedResponseError) as raised:
             run(provider.evaluate("faithfulness", SAMPLE))
     finally:
         run(client.aclose())
+
+    assert raised.value.diagnostic_code == "missing_choices"
+
+
+def test_groq_score_outside_metric_mapping_is_classified():
+    invalid = {
+        "decision": "fully_supported",
+        "score": 0.5,
+        "reason": "The answer matches the context.",
+        "failure_type": None,
+        "evidence": [],
+    }
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=response(invalid)))
+    )
+    provider = GroqJudgeProvider(api_key="test-secret", client=client)
+    try:
+        with pytest.raises(GroqMalformedResponseError) as raised:
+            run(provider.evaluate("faithfulness", SAMPLE))
+    finally:
+        run(client.aclose())
+
+    assert raised.value.diagnostic_code == "score_decision_mismatch"
 
 
 def test_groq_exhausted_server_errors_are_transient():
@@ -186,10 +239,12 @@ def test_groq_exhausted_server_errors_are_transient():
     )
     provider = GroqJudgeProvider(api_key="test-secret", client=client, max_retries=1, retry_delay=0)
     try:
-        with pytest.raises(GroqTransientError, match="HTTP 500"):
+        with pytest.raises(GroqTransientError, match="HTTP 500") as raised:
             run(provider.evaluate("faithfulness", SAMPLE))
     finally:
         run(client.aclose())
+
+    assert raised.value.diagnostic_code == "http_500"
 
 
 def test_groq_model_not_found_code_is_classified_without_leaking_message():

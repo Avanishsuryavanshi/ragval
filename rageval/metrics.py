@@ -96,6 +96,15 @@ SCORE_DECISIONS: dict[MetricName, tuple[str, str, str]] = {
 }
 REASON_SUFFIX = "__reason"
 EVIDENCE_SUFFIX = "__evidence"
+FAILURE_TYPE_SUFFIX = "__failure_type"
+FAILURE_TYPE_CHOICES: dict[MetricName, dict[str, str]] = {
+    "context_relevance": {"no_failure": "Contexts are relevant.", "irrelevant_context": "Contexts are irrelevant."},
+    "context_recall": {"no_failure": "Reference information is covered.", "missing_required_context": "Required reference information is missing."},
+    "contextual_precision": {"no_failure": "Relevant context is appropriately ranked.", "irrelevant_context": "Irrelevant context is ranked ahead of relevant context."},
+    "faithfulness": {"no_failure": "Answer is supported.", "unsupported_claim": "Answer includes an unsupported claim.", "contradicts_context": "Answer conflicts with context."},
+    "answer_relevance": {"no_failure": "Answer addresses the question.", "off_topic_answer": "Answer does not address the question."},
+    "answer_correctness": {"no_failure": "Answer matches the reference.", "partially_correct_answer": "Answer omits or misstates important reference information.", "incorrect_answer": "Answer conflicts with the reference."},
+}
 
 
 @dataclass(frozen=True)
@@ -168,6 +177,7 @@ def build_decision_request(
         metric_name = cast(MetricName, metric)
         questions[f"{metric}{REASON_SUFFIX}"] = _reason_question(metric_name)
         questions[f"{metric}{EVIDENCE_SUFFIX}"] = _evidence_question(sample, metric_name)
+        questions[f"{metric}{FAILURE_TYPE_SUFFIX}"] = _failure_type_question(metric_name)
     return state, questions, skips
 
 
@@ -265,6 +275,9 @@ def _metric_result(
         decision_model_evidence=answer.evidence or _liquid_evidence(
             sample, metric_name, response.answers.get(f"{metric}{EVIDENCE_SUFFIX}")
         ),
+        failure_type=_liquid_failure_type(
+            metric_name, response.answers.get(f"{metric}{FAILURE_TYPE_SUFFIX}")
+        ),
     )
 
 
@@ -323,6 +336,20 @@ def _liquid_evidence(
     if answer.choice not in candidates:
         return None
     return {"choice": answer.choice, "content": candidates[answer.choice]}
+
+
+def _failure_type_question(metric: MetricName) -> dict[str, object]:
+    return {
+        "type": "choice",
+        "instructions": "Select the standardized failure category for this metric, or no_failure.",
+        "criteria": FAILURE_TYPE_CHOICES[metric],
+    }
+
+
+def _liquid_failure_type(metric: MetricName, answer: DecisionAnswer | None) -> str | None:
+    if not isinstance(answer, ChoiceAnswer) or answer.choice == "no_failure":
+        return None
+    return answer.choice if answer.choice in FAILURE_TYPE_CHOICES[metric] else None
 
 
 def _metric_error(

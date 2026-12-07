@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import random
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -61,9 +62,17 @@ class GroqInvalidRequestError(JudgeProviderError):
 class GroqTransientError(JudgeProviderError):
     """Raised after transient Groq failures exhaust retries."""
 
+    def __init__(self, message: str, diagnostic_code: str) -> None:
+        super().__init__(message)
+        self.diagnostic_code = diagnostic_code
+
 
 class GroqMalformedResponseError(JudgeProviderError):
     """Raised when Groq returns data outside the judge response contract."""
+
+    def __init__(self, diagnostic_code: str) -> None:
+        super().__init__(f"Groq response failed validation: {diagnostic_code}")
+        self.diagnostic_code = diagnostic_code
 
 
 class GroqJudgeProvider:
@@ -156,8 +165,13 @@ class GroqJudgeProvider:
                 )
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 if attempt == self.max_retries:
+                    diagnostic_code = (
+                        "network_timeout" if isinstance(exc, httpx.TimeoutException)
+                        else "network_error"
+                    )
                     raise GroqTransientError(
-                        f"Groq request failed after {attempt + 1} attempt(s): {type(exc).__name__}"
+                        f"Groq request failed after {attempt + 1} attempt(s): {type(exc).__name__}",
+                        diagnostic_code,
                     ) from exc
                 await self._sleep(self.retry_delay * (2**attempt))
                 continue
@@ -178,12 +192,18 @@ class GroqJudgeProvider:
                 raise GroqInvalidRequestError("Groq rejected the judge request (HTTP 400)")
             if response.status_code == 429 or response.status_code >= 500:
                 if attempt == self.max_retries:
+                    diagnostic_code = f"http_{response.status_code}"
                     raise GroqTransientError(
                         f"Groq temporary failure after {attempt + 1} attempt(s) "
-                        f"(HTTP {response.status_code})"
+                        f"(HTTP {response.status_code})",
+                        diagnostic_code,
                     )
                 retry_after = response.headers.get("Retry-After")
                 delay = _retry_delay(retry_after, self.retry_delay, attempt)
+                if response.status_code == 429:
+                    rate_limit_delay = min(60.0, 10.0 * (2**attempt))
+                    jittered_delay = min(60.0, random.uniform(rate_limit_delay * 0.8, rate_limit_delay * 1.2))
+                    delay = max(delay, jittered_delay)
                 await self._sleep(delay)
                 continue
             if response.is_error:
@@ -191,8 +211,42 @@ class GroqJudgeProvider:
 
             try:
                 body: Any = response.json()
-                content = body["choices"][0]["message"]["content"]
-                structured = json.loads(content) if isinstance(content, str) else content
+            except (TypeError, ValueError) as exc:
+                raise GroqMalformedResponseError("invalid_api_json") from exc
+            if not isinstance(body, dict):
+                raise GroqMalformedResponseError("invalid_api_envelope")
+            diagnostic_json = json.dumps(
+                _diagnostic_response(body), ensure_ascii=True, separators=(",", ":")
+            )
+            print(f"Groq raw response: {diagnostic_json}")
+
+            choices = body.get("choices")
+            if not isinstance(choices, list) or not choices:
+                raise GroqMalformedResponseError("missing_choices")
+            first_choice = choices[0]
+            if not isinstance(first_choice, dict):
+                raise GroqMalformedResponseError("invalid_choice")
+            message = first_choice.get("message")
+            if not isinstance(message, dict):
+                raise GroqMalformedResponseError("missing_message")
+            if message.get("refusal"):
+                raise GroqMalformedResponseError("provider_refusal")
+            content = message.get("content")
+            if not isinstance(content, (str, dict)):
+                raise GroqMalformedResponseError("missing_content")
+            if first_choice.get("finish_reason") == "length":
+                raise GroqMalformedResponseError("truncated_output")
+            if isinstance(content, str):
+                try:
+                    structured = json.loads(content)
+                except json.JSONDecodeError as exc:
+                    raise GroqMalformedResponseError("invalid_judgment_json") from exc
+            else:
+                structured = content
+            if not isinstance(structured, dict):
+                raise GroqMalformedResponseError("invalid_judgment_object")
+
+            try:
                 parsed = JudgeResponse.model_validate(
                     {
                         **structured,
@@ -207,18 +261,36 @@ class GroqJudgeProvider:
                         "cost_usd": _usage_value(body.get("usage") or {}, "cost", "cost_usd"),
                     }
                 )
-                if parsed.decision not in JUDGE_DECISIONS[metric]:
-                    raise ValueError("judge returned a decision outside the metric rubric")
-                expected_score = JUDGE_DECISIONS[metric][parsed.decision]
-                if parsed.score != expected_score:
-                    raise ValueError("judge score does not match the metric decision mapping")
-                return parsed
-            except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
-                raise GroqMalformedResponseError(
-                    "Groq returned a response that does not match the structured judge contract"
-                ) from exc
+            except (TypeError, ValueError, ValidationError) as exc:
+                raise GroqMalformedResponseError("schema_validation") from exc
+            if parsed.decision not in JUDGE_DECISIONS[metric]:
+                raise GroqMalformedResponseError("decision_outside_metric_rubric")
+            if parsed.score != JUDGE_DECISIONS[metric][parsed.decision]:
+                raise GroqMalformedResponseError("score_decision_mismatch")
+            return parsed
 
         raise AssertionError("unreachable retry state")
+
+
+def _diagnostic_response(body: dict[str, Any]) -> dict[str, object]:
+    """Keep raw judgment and usage visible without logging unrelated provider fields."""
+    choices = body.get("choices", [])
+    return {
+        "id": body.get("id"),
+        "model": body.get("model"),
+        "choices": [
+            {
+                "message": {
+                    "content": choice.get("message", {}).get("content"),
+                    "refusal": bool(choice.get("message", {}).get("refusal")),
+                },
+                "finish_reason": choice.get("finish_reason"),
+            }
+            for choice in choices
+            if isinstance(choice, dict) and isinstance(choice.get("message"), dict)
+        ] if isinstance(choices, list) else [],
+        "usage": body.get("usage"),
+    }
 
 
 def _judge_json_schema(metric: str) -> dict[str, object]:

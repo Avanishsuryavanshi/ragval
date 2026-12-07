@@ -16,7 +16,7 @@ def test_config_defaults_and_resolves_paths_relative_to_config(tmp_path):
     assert config.execution.concurrency == 8
     assert config.execution.max_retries == 2
     assert config.models.decision.provider == "liquid"
-    assert config.models.decision.model == "d1:free"
+    assert config.models.decision.model == "d1.2"
 
 
 @pytest.mark.parametrize(

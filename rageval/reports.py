@@ -24,6 +24,7 @@ RESULT_COLUMNS = [
     "reason",
     "reason_source",
     "error_stage",
+    "error",
     "input_tokens",
     "output_tokens",
     "cost_usd",
@@ -102,30 +103,7 @@ def build_summary(
 
     decision_calls = [evaluation for evaluation in evaluations if evaluation.decision_provider]
     judge_results = [result for result in results if result.evaluator == "llm_judge"]
-    decision_costs = [
-        _calculated_cost(
-            evaluation.decision_provider or config.models.decision.provider,
-            evaluation.decision_model or config.models.decision.model,
-            evaluation.decision_input_tokens,
-            evaluation.decision_output_tokens,
-            evaluation.decision_cost_usd,
-            config,
-        )
-        for evaluation in decision_calls
-    ]
-    judge_costs = [
-        _calculated_cost(
-            result.provider,
-            result.model,
-            result.input_tokens,
-            result.output_tokens,
-            result.cost_usd,
-            config,
-        )
-        for result in judge_results
-        if result.status == "success"
-    ]
-    known_costs = decision_costs + judge_costs
+    judge_successes = [result for result in judge_results if result.status == "success"]
     has_decision_errors = any(
         result.status == "error"
         and result.error_stage in ("decision_provider", "decision_response")
@@ -133,18 +111,6 @@ def build_summary(
     )
     has_judge_errors = any(
         result.status == "error" and result.error_stage == "judge" for result in results
-    )
-    cost_is_known = bool(decision_calls or judge_results) and all(
-        cost is not None for cost in known_costs
-    ) and not has_decision_errors and not has_judge_errors
-    estimated_cost = sum(cost for cost in known_costs if cost is not None) if cost_is_known else None
-    judge_successes = [result for result in judge_results if result.status == "success"]
-    cost_unavailable_reason = _cost_unavailable_reason(
-        cost_is_known,
-        has_decision_errors or has_judge_errors,
-        decision_calls,
-        judge_successes,
-        config,
     )
 
     def usage_total(values: list[int | None], has_calls: bool, has_errors: bool) -> int | None:
@@ -182,10 +148,6 @@ def build_summary(
             "llm_judge_errors": sum(
                 1 for result in results if result.status == "error" and result.error_stage == "judge"
             ),
-        },
-        "cost": {
-            "estimated_total_usd": estimated_cost,
-            "unavailable_reason": cost_unavailable_reason,
         },
         "usage": {
             "decision_input_tokens": usage_total(
@@ -290,16 +252,10 @@ def _write_results_csv(
                         "reason": _result_reason(result),
                         "reason_source": _reason_source(result),
                         "error_stage": result.error_stage,
+                        "error": result.error,
                         "input_tokens": result.input_tokens,
                         "output_tokens": result.output_tokens,
-                        "cost_usd": _calculated_cost(
-                            result.provider,
-                            result.model,
-                            result.input_tokens,
-                            result.output_tokens,
-                            result.cost_usd,
-                            config,
-                        ),
+                        "cost_usd": result.cost_usd,
                         "status": result.status,
                         "decision_model_provider": result.decision_model_provider,
                         "decision_model": result.decision_model,
@@ -314,24 +270,9 @@ def _write_results_csv(
                         "decision_model_answer_type": result.decision_model_answer_type,
                         "decision_model_reason": result.decision_model_reason,
                         "decision_model_evidence": _json_cell(result.decision_model_evidence),
-                        "decision_input_tokens": (
-                            evaluation.decision_input_tokens if result_index == 0 else None
-                        ),
-                        "decision_output_tokens": (
-                            evaluation.decision_output_tokens if result_index == 0 else None
-                        ),
-                        "decision_cost_usd": (
-                            _calculated_cost(
-                                evaluation.decision_provider or config.models.decision.provider,
-                                evaluation.decision_model or config.models.decision.model,
-                                evaluation.decision_input_tokens,
-                                evaluation.decision_output_tokens,
-                                evaluation.decision_cost_usd,
-                                config,
-                            )
-                            if result_index == 0
-                            else None
-                        ),
+                        "decision_input_tokens": evaluation.decision_input_tokens,
+                        "decision_output_tokens": evaluation.decision_output_tokens,
+                        "decision_cost_usd": evaluation.decision_cost_usd,
                     }
                 )
 
@@ -393,7 +334,7 @@ def _build_markdown(
             "",
             "## Metric Details",
             "",
-            "| ID | Metric | Decision | Score | Probabilities | Confidence | Evaluator | Provider / Model | Final input/output tokens | Decision input/output tokens | Reason source | Reason | Evidence |",
+            "| ID | Metric | Decision | Score | Probabilities | Confidence | Evaluator | Provider / Model | Final input/output tokens | Decision input/output tokens (shared per sample) | Reason source | Reason | Evidence |",
             "|---|---|---|---:|---|---:|---|---|---|---|---|---|---|",
         ]
     )
@@ -427,7 +368,6 @@ def _build_markdown(
     total_path_cases = evaluation["decision_model_cases"] + evaluation["llm_judge_cases"]
     decision_rate = evaluation["decision_model_cases"] / total_path_cases if total_path_cases else 0.0
     judge_rate = evaluation["llm_judge_cases"] / total_path_cases if total_path_cases else 0.0
-    cost = summary["cost"]["estimated_total_usd"]
     lines.extend(
         [
             "",
@@ -444,11 +384,7 @@ def _build_markdown(
             f"{_display_usage(summary['usage']['judge_output_tokens'])}",
             f"- Metric count reconciliation: {evaluation['accounted_metric_cases']} accounted / "
             f"{evaluation['requested_metric_cases']} requested",
-            (
-                f"- Estimated cost: ${cost:.6f}"
-                if cost is not None
-                else f"- Estimated cost unavailable: {summary['cost']['unavailable_reason']}"
-            ),
+            "- USD cost is omitted; consult each provider dashboard for current billing.",
             "",
             "## Non-perfect Metric Outcomes",
             "",
@@ -625,28 +561,10 @@ def _result_rows(
             row = result.model_dump(mode="json")
             row["reason"] = _result_reason(result)
             row["reason_source"] = _reason_source(result)
-            row["cost_usd"] = _calculated_cost(
-                result.provider,
-                result.model,
-                result.input_tokens,
-                result.output_tokens,
-                result.cost_usd,
-                config,
-            )
-            row["decision_input_tokens"] = evaluation.decision_input_tokens if index == 0 else None
-            row["decision_output_tokens"] = evaluation.decision_output_tokens if index == 0 else None
-            row["decision_cost_usd"] = (
-                _calculated_cost(
-                    evaluation.decision_provider or config.models.decision.provider,
-                    evaluation.decision_model or config.models.decision.model,
-                    evaluation.decision_input_tokens,
-                    evaluation.decision_output_tokens,
-                    evaluation.decision_cost_usd,
-                    config,
-                )
-                if index == 0 and evaluation.decision_provider
-                else None
-            )
+            row["cost_usd"] = result.cost_usd
+            row["decision_input_tokens"] = evaluation.decision_input_tokens
+            row["decision_output_tokens"] = evaluation.decision_output_tokens
+            row["decision_cost_usd"] = evaluation.decision_cost_usd
             rows.append(row)
     return rows
 

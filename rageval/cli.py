@@ -61,7 +61,7 @@ def init() -> None:
         raise typer.Exit(code=1)
 
     config_path.write_text(
-        """dataset:\n  path: ./data/evaluation.jsonl\n\nmetrics:\n  - context_relevance\n  - context_recall\n  - contextual_precision\n  - faithfulness\n  - answer_relevance\n  - answer_correctness\n\nmodels:\n  decision:\n    provider: liquid\n    model: d1:free\n  judge:\n    provider: groq\n    model: openai/gpt-oss-120b\n\nevaluation:\n  strategy: adaptive\n  escalation:\n    confidence_threshold: 0.85\n\nexecution:\n  concurrency: 8\n  max_retries: 2\n\noutput:\n  directory: ./reports\n  formats:\n    - csv\n    - json\n    - markdown\n""",
+        """dataset:\n  path: ./data/evaluation.jsonl\n\nmetrics:\n  - context_relevance\n  - context_recall\n  - contextual_precision\n  - faithfulness\n  - answer_relevance\n  - answer_correctness\n\nmodels:\n  decision:\n    provider: liquid\n    model: d1.2\n  judge:\n    provider: groq\n    model: openai/gpt-oss-120b\n\nevaluation:\n  strategy: adaptive\n  escalation:\n    confidence_threshold: 0.85\n\nexecution:\n  concurrency: 8\n  max_retries: 2\n\noutput:\n  directory: ./reports\n  formats:\n    - csv\n    - json\n    - markdown\n""",
         encoding="utf-8",
     )
     dataset_path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,7 +97,7 @@ def run(config: Path = typer.Argument(..., exists=False, dir_okay=False)) -> Non
         raise typer.Exit(code=1) from exc
 
     typer.echo("RAG Evaluation")
-    typer.echo("──────────────")
+    typer.echo("--------------")
     typer.echo(f"Samples: {summary['samples']}")
     typer.echo("")
     for metric, result in summary["metrics"].items():
@@ -113,8 +113,6 @@ def run(config: Path = typer.Argument(..., exists=False, dir_okay=False)) -> Non
     typer.echo(f"Decision model       {decision_rate:>7.1%}")
     typer.echo(f"LLM judge            {judge_rate:>7.1%}")
     typer.echo(f"Escalation rate      {evaluation['escalation_rate']:>7.1%}")
-    cost = summary["cost"]["estimated_total_usd"]
-    typer.echo(f"Estimated cost       ${cost:.4f}" if cost is not None else "Estimated cost       unavailable")
     typer.echo(f"Errors               {summary['errors']}")
     typer.echo(f"Skipped metrics      {summary['skipped_metrics']['count']}")
     typer.echo("")

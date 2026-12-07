@@ -13,7 +13,7 @@ metrics:
 models:
   decision:
     provider: liquid
-    model: d1:free
+    model: d1.2
   judge:
     provider: groq
     model: openai/gpt-oss-120b
@@ -34,13 +34,3 @@ output:
     - json
     - markdown
 
-pricing:
-  models:
-    - provider: liquid
-      model: d1:free
-      input_usd_per_million_tokens: 0.0
-      output_usd_per_million_tokens: 0.0
-    - provider: groq
-      model: openai/gpt-oss-120b
-      input_usd_per_million_tokens: 0.15
-      output_usd_per_million_tokens: 0.60

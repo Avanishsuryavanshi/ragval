@@ -175,6 +175,10 @@ async def _escalate_or_error(
         judged = await judge_provider.evaluate(metric, sample)
     except Exception as exc:
         model = getattr(judge_provider, "model", "unknown")
+        diagnostic_code = getattr(exc, "diagnostic_code", None)
+        error = f"Judge evaluation failed: {type(exc).__name__}"
+        if isinstance(diagnostic_code, str):
+            error += f" ({diagnostic_code})"
         return MetricResult(
             id=sample.id,
             metric=metric,
@@ -185,7 +189,7 @@ async def _escalate_or_error(
             model=model,
             status="error",
             escalated=True,
-            error=f"Judge evaluation failed: {type(exc).__name__}",
+            error=error,
             error_stage="judge",
             jev_answer=prior.jev_answer if prior else None,
             jev_probabilities=prior.jev_probabilities if prior else None,

@@ -12,10 +12,10 @@ metrics:
 models:
   decision:
     provider: liquid
-    model: d1:free
+    model: d1.2
   judge:
     provider: groq
-    model: openai/gpt-oss-120b
+    model: openai/gpt-oss-20b
 
 evaluation:
   strategy: adaptive
@@ -24,10 +24,10 @@ evaluation:
 
 execution:
   concurrency: 2
-  max_retries: 2
+  max_retries: 4
 
 output:
-  directory: ./reports
+  directory: .
   formats:
     - csv
     - json

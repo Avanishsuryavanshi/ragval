@@ -159,7 +159,9 @@ def test_engine_sends_all_available_metrics_in_one_request_and_maps_results():
         assert body["model"] == "typesafe/jev-1.13"
         assert set(body["questions"]) == set(requested) | {
             f"{metric}__reason" for metric in requested
-        } | {f"{metric}__evidence" for metric in requested}
+        } | {f"{metric}__evidence" for metric in requested} | {
+            f"{metric}__failure_type" for metric in requested
+        }
         assert body["state"] == {
             "question": sample_data.question,
             "answer": sample_data.answer,

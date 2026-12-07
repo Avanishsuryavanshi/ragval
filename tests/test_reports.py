@@ -49,7 +49,7 @@ def test_summary_averages_successes_and_counts_skip_and_error(tmp_path):
     assert summary["metrics"]["faithfulness"]["errors"] == 1
     assert summary["metrics"]["context_recall"]["skipped"] == 1
     assert summary["errors"] == 1
-    assert summary["cost"]["estimated_total_usd"] is None
+    assert "cost" not in summary
 
 
 def test_reports_write_requested_files_with_readable_csv_and_no_secrets(tmp_path):
@@ -106,8 +106,8 @@ def test_reports_write_requested_files_with_readable_csv_and_no_secrets(tmp_path
         rows = list(csv.DictReader(file))
     assert list(rows[0]) == RESULT_COLUMNS
     assert rows[0]["score"] == "0.5"
-    assert [row["decision_input_tokens"] for row in rows] == ["44", "", "", ""]
-    assert [row["decision_cost_usd"] for row in rows] == ["0.0004", "", "", ""]
+    assert [row["decision_input_tokens"] for row in rows] == ["44", "44", "44", "44"]
+    assert [row["decision_cost_usd"] for row in rows] == ["0.0004", "0.0004", "0.0004", "0.0004"]
     with (output / "failures.csv").open(encoding="utf-8", newline="") as file:
         failures = list(csv.DictReader(file))
     assert list(failures[0]) == FAILURE_COLUMNS
@@ -120,7 +120,7 @@ def test_reports_write_requested_files_with_readable_csv_and_no_secrets(tmp_path
     assert json_summary == summary
     assert json_summary["results"][0]["reason"] is None
     markdown = (output / "report.md").read_text(encoding="utf-8")
-    assert "Estimated cost: $0.000400" in markdown
+    assert "USD cost is omitted; consult each provider dashboard" in markdown
     assert "requires reference_contexts" in markdown
     assert "API_KEY" not in markdown
 
@@ -162,11 +162,9 @@ def test_missing_decision_usage_and_cost_remain_unavailable_in_summary_and_repor
 
     assert summary["usage"]["decision_input_tokens"] is None
     assert summary["usage"]["decision_output_tokens"] is None
-    assert summary["cost"]["estimated_total_usd"] is None
-    assert "liquid/d1:free" in summary["cost"]["unavailable_reason"]
-    assert "input_usd_per_million_tokens" in summary["cost"]["unavailable_reason"]
+    assert "cost" not in summary
     markdown = (output / "report.md").read_text(encoding="utf-8")
-    assert "Estimated cost unavailable: Provider cost was not returned" in markdown
+    assert "USD cost is omitted; consult each provider dashboard" in markdown
 
 
 def test_configured_model_pricing_is_consistent_across_report_formats(tmp_path):
@@ -216,17 +214,17 @@ def test_configured_model_pricing_is_consistent_across_report_formats(tmp_path):
     output, summary = write_reports([evaluation], 1, settings)
 
     # (1000*2 + 250*4 + 500*1 + 100*2) / 1,000,000
-    assert summary["cost"]["estimated_total_usd"] == 0.0037
+    assert "cost" not in summary
     with (output / "results.csv").open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
-    assert rows[0]["decision_cost_usd"] == "0.003"
-    assert rows[1]["cost_usd"] == "0.0007"
+    assert rows[0]["decision_cost_usd"] == ""
+    assert rows[1]["cost_usd"] == ""
     assert rows[0]["decision_model_reason"] == "Liquid explanation"
     assert json.loads(rows[0]["decision_model_evidence"])[0]["claim"] == "claim"
     summary_json = json.loads((output / "summary.json").read_text(encoding="utf-8"))
     assert summary_json["results"][0]["reason"] == "Liquid explanation"
     markdown = (output / "report.md").read_text(encoding="utf-8")
-    assert "Estimated cost: $0.003700" in markdown
+    assert "USD cost is omitted; consult each provider dashboard" in markdown
     assert "Liquid explanation" in markdown
     assert '"claim": "claim"' in markdown
 
@@ -302,7 +300,12 @@ def test_report_reconciles_success_error_skip_and_failed_escalation(tmp_path):
     assert summary["evaluation"]["escalated_cases"] == 1
     assert summary["evaluation"]["llm_judge_errors"] == 1
     assert summary["errors"] == 1
-    assert summary["cost"]["estimated_total_usd"] is None
+    assert "cost" not in summary
+    output, _ = write_reports([evaluation], 1, settings)
+    with (output / "results.csv").open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    error_row = next(row for row in rows if row["status"] == "error")
+    assert error_row["error"] == "GroqTransientError"
 
 
 def test_empty_dataset_and_all_error_dataset_reports_do_not_invent_scores(tmp_path):
@@ -337,7 +340,7 @@ def test_empty_dataset_and_all_error_dataset_reports_do_not_invent_scores(tmp_pa
     assert summary["evaluation"]["error_cases"] == 2
     assert summary["evaluation"]["accounted_metric_cases"] == 2
     assert summary["evaluation"]["decision_model_errors"] == 2
-    assert summary["cost"]["estimated_total_usd"] is None
+    assert "cost" not in summary
 
     output, _ = write_reports([errors], 1, settings)
     with (output / "results.csv").open(encoding="utf-8", newline="") as file:

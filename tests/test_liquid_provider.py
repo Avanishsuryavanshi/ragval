@@ -25,7 +25,7 @@ def test_liquid_sends_one_grouped_request_and_normalizes_answer_types():
         assert str(request.url) == LIQUID_DECISIONS_URL
         assert request.headers["Authorization"] == "Bearer liquid-test-key"
         assert payload == {
-            "model": "d1:free",
+            "model": "d1.2",
             "state": {"question": "Q", "answer": "A"},
             "questions": {
                 "choice_metric": {"type": "Choice"},
@@ -72,7 +72,7 @@ def test_liquid_sends_one_grouped_request_and_normalizes_answer_types():
 
     assert len(request_records) == 1
     assert result.provider == "liquid"
-    assert result.model == "d1:free"
+    assert result.model == "d1.2"
     assert isinstance(result.answers["choice_metric"], ChoiceAnswer)
     assert isinstance(result.answers["score_metric"], ScoreAnswer)
     assert isinstance(result.answers["noul_metric"], NoulAnswer)

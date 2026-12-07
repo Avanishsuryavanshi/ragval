@@ -59,6 +59,7 @@ def test_run_reports_metrics_that_are_skipped_for_missing_references(tmp_path):
     result = runner.invoke(app, ["run", str(config_path)])
 
     assert result.exit_code == 0
+    assert "--------------" in result.output
     assert "Skipped metrics      1" in result.output
     assert "Reports:" in result.output
     assert list((tmp_path / "reports").glob("run_*/summary.json"))

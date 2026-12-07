@@ -1,6 +1,7 @@
 """Liquid adapter for the System One decisions API."""
 
 import asyncio
+import json
 import os
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
@@ -16,7 +17,7 @@ from .base import (
 )
 
 LIQUID_DECISIONS_URL = "https://api.liquid.ai/decisions/v1/systemone"
-DEFAULT_LIQUID_MODEL = "d1:free"
+DEFAULT_LIQUID_MODEL = "d1.2"
 
 
 class MissingLiquidApiKeyError(DecisionProviderError):
@@ -126,7 +127,10 @@ class LiquidDecisionProvider:
 
             try:
                 payload = response.json()
-                print("Liquid raw response:", payload)
+                print(
+                    "Liquid raw response: "
+                    + json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+                )
                 return normalize_decision_response(payload, "liquid", self.model)
             except (TypeError, ValueError, MalformedDecisionResponseError) as exc:
                 raise LiquidMalformedResponseError(
